@@ -1,0 +1,13 @@
+# Norma configuration
+# Copy this file to norma.yaml and fill in your values:
+#   cp norma.yaml.example norma.yaml
+# Or run interactive setup:
+#   norma config setup
+
+api_key: ""               # Required: Anthropic-compatible API key
+base_url: ""              # Optional: custom endpoint (OpenRouter, MiniMax, etc.)
+tavily_api_key: ""        # Optional: Tavily API key for web search
+model: claude-sonnet-4-20250514
+classifier_model: claude-haiku-4-20250514
+# workspace: ./workspace  # Optional: file operations root
+# skills_dir: ./skills    # Optional: skills directory

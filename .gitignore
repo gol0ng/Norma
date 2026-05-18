@@ -1,0 +1,23 @@
+# Config (contains API keys — never commit this)
+norma.yaml
+
+# Python
+__pycache__/
+*.pyc
+*.pyo
+*.egg-info/
+
+# Test files (keep test_smoke.py if desired for local testing)
+test_errors.py
+test_smoke.py
+
+# Workspace (runtime state, conversation history)
+workspace/
+
+# IDE
+.idea/
+.vscode/
+
+# OS
+.DS_Store
+Thumbs.db
