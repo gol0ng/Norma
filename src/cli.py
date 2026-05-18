@@ -1,14 +1,14 @@
 """Norma CLI — Semantic Processor Agent command-line interface.
 
 Usage:
-    python -m src.cli serve --port 8000
-    python -m src.cli run "list files in the current directory"
-    python -m src.cli run --skill code-reviewer "review the src/ directory"
-    python -m src.cli skills list
-    python -m src.cli skills create "a skill that summarizes text files"
-    python -m src.cli skills add ./my-skill.yaml
-    python -m src.cli skills invoke code-reviewer "review src/tools/"
-    python -m src.cli skills delete old-skill
+    norma run "list files in the current directory"
+    norma run --skill code-reviewer "review the src/ directory"
+    norma watch --interval 60
+    norma skills list
+    norma skills create "a skill that summarizes text files"
+    norma skills add ./my-skill.yaml
+    norma skills invoke code-reviewer "review src/tools/"
+    norma skills delete old-skill
 """
 
 from __future__ import annotations
@@ -28,6 +28,7 @@ if sys.platform == "win32":
 from src.config import settings
 from src.skills.manager import SkillManager
 from src.graph.builder import build_graph
+from src.checkpoint import FileCheckpointSaver
 from src.state import SemanticState
 from langchain_core.messages import HumanMessage
 
@@ -36,12 +37,26 @@ if sys.platform == "win32":
     asyncio.set_event_loop_policy(asyncio.WindowsSelectorEventLoopPolicy())
 
 
-def _setup():
-    settings.resolved_workspace_root.mkdir(parents=True, exist_ok=True)
-    skill_manager = SkillManager()
-    skill_manager.init()
-    graph = build_graph(skill_manager)
-    return skill_manager, graph
+def _setup(workspace: Path | None = None):
+    """Initialize skill_manager and graph. Uses workspace override if given."""
+    if workspace:
+        # Patch settings for this session
+        import src.config as cfg_module
+        orig_ws = settings._data.get("workspace")
+        settings._data["workspace"] = str(workspace.resolve())
+    try:
+        settings.resolved_workspace_root.mkdir(parents=True, exist_ok=True)
+        skill_manager = SkillManager()
+        skill_manager.init()
+        checkpointer = FileCheckpointSaver(base_dir=settings.resolved_workspace_root / ".norma_checkpoints")
+        graph = build_graph(skill_manager, checkpointer=checkpointer)
+        return skill_manager, graph
+    finally:
+        if workspace:
+            if orig_ws is not None:
+                settings._data["workspace"] = orig_ws
+            else:
+                settings._data.pop("workspace", None)
 
 
 def _extract_text_content(message) -> str:
@@ -79,12 +94,38 @@ def cli():
 
 
 @cli.command()
-@click.option("--port", default=8000, help="Port to listen on")
-@click.option("--host", default="0.0.0.0", help="Host to bind to")
-def serve(port, host):
-    """Start the REST API server."""
-    import uvicorn
-    uvicorn.run("src.main:app", host=host, port=port, reload=True)
+@click.option("--interval", default=60, help="Heartbeat check interval in seconds")
+@click.option("--heartbeat-file", default=None, help="Path to HEARTBEAT.md (default: project root)")
+def watch(interval, heartbeat_file):
+    """Start long-running mode with background heartbeat monitor.
+
+    Periodically checks HEARTBEAT.md for pending tasks and executes them
+    automatically. Press Ctrl+C to stop.
+    """
+    skill_manager, graph = _setup()
+
+    from src.config import settings as cfg
+    from src.heartbeat import Heartbeater
+
+    if heartbeat_file:
+        hb_path = Path(heartbeat_file).resolve()
+    else:
+        # Default to project root / HEARTBEAT.md
+        from pathlib import Path as _PP
+        _proj_root = _PP(__file__).resolve().parent.parent
+        hb_path = _proj_root / "HEARTBEAT.md"
+
+    hb = Heartbeater(hb_path, interval, skill_manager, graph)
+    hb.start()
+
+    import time
+    print(f"Heartbeat started — watching {hb_path} every {interval}s. Ctrl+C to stop.")
+    try:
+        while True:
+            time.sleep(1)
+    except KeyboardInterrupt:
+        hb.stop()
+        print("Heartbeat stopped.")
 
 
 def _style(text: str, color: str = "") -> str:
@@ -101,9 +142,12 @@ def _style(text: str, color: str = "") -> str:
 @click.argument("message")
 @click.option("--skill", "-s", default=None, help="Skill name to invoke")
 @click.option("--conversation-id", "-c", default="cli-default", help="Conversation thread ID")
-def run(message, skill, conversation_id):
+@click.option("--workspace", "-w", default=None, type=click.Path(exists=True),
+              help="Working directory (workspace root). Default: project root/workspace")
+def run(message, skill, conversation_id, workspace):
     """Send a message to the agent and get a response (streaming)."""
-    skill_manager, graph = _setup()
+    ws = Path(workspace) if workspace else None
+    skill_manager, graph = _setup(workspace=ws)
 
     async def _stream():
         config = {"configurable": {"thread_id": conversation_id}, "recursion_limit": 50}

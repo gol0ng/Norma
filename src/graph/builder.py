@@ -2,13 +2,9 @@ from __future__ import annotations
 
 from langgraph.graph import StateGraph, START, END
 from langgraph.prebuilt import ToolNode
-from langgraph.checkpoint.memory import MemorySaver
 
 from src.state import SemanticState
 from src.checkpoint import FileCheckpointSaver
-
-# Singleton — persists conversations across CLI invocations
-_checkpointer = FileCheckpointSaver()
 from src.skills.manager import SkillManager
 from src.tools.registry import get_all_tools
 from src.graph.router import route_after_classify, route_after_agent, route_after_tool
@@ -56,7 +52,7 @@ def build_graph(skill_manager: SkillManager, checkpointer=None):
         route_after_agent,
         {
             "tool_executor": "tool_executor",
-            "load_skill": "load_skill",      # NEW: skill switch mid-conversation
+            "load_skill": "load_skill",
             "__end__": END,
         },
     )
@@ -67,7 +63,7 @@ def build_graph(skill_manager: SkillManager, checkpointer=None):
         route_after_tool,
         {
             "agent": "agent",
-            "classify_intent": "classify_intent",  # NEW: re-evaluate intent after tool use
+            "classify_intent": "classify_intent",
         },
     )
 
@@ -75,5 +71,6 @@ def build_graph(skill_manager: SkillManager, checkpointer=None):
     graph.add_edge("skill_creator", END)
     graph.add_edge("add_skill", END)
 
-    checkpointer = checkpointer or _checkpointer
+    if checkpointer is None:
+        checkpointer = FileCheckpointSaver()
     return graph.compile(checkpointer=checkpointer)
